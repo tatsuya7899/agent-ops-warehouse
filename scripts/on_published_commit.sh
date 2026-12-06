@@ -21,8 +21,18 @@
 # ImportError -- google-genai lives in the api extra only).
 #
 # Injection seams for tests (unused in production):
-#   AOW_INDEX_UPDATE_PYTHON   -- interpreter to launch
-#   AOW_INDEX_UPDATE_LOG_DIR  -- state dir
+#   AOW_INDEX_UPDATE_PYTHON      -- interpreter to launch
+#   AOW_INDEX_UPDATE_LOG_DIR     -- state dir
+#   AOW_INDEX_UPDATE_OP          -- op(1Password CLI) binary path
+#   AOW_INDEX_UPDATE_OP_ENV_FILE -- op env-file with op:// references
+#
+# API key injection (2026-12-06): the Gemini key lives in 1Password, not in
+# the shell environment. In production (AOW_INDEX_UPDATE_PYTHON unset) the
+# embedding run is therefore wrapped in op run with the env file when the op
+# binary and the env file are both present -- with the desktop app unlocked
+# this is fully automatic; when locked/failing, the run degrades to the same
+# failure as a bare launch, so nothing regresses. When the python seam IS
+# set (tests), wrapping is skipped so injected stubs never hit the real op.
 #
 # NOTE: this file intentionally contains no pipe characters -- the Studio
 # write-guard rejects them in .sh content, so all conditionals use
@@ -37,6 +47,20 @@ WAREHOUSE_DIR=$(dirname "$SCRIPT_DIR")
 LOG_DIR="${AOW_INDEX_UPDATE_LOG_DIR:-$HOME/.local/state/index-on-publish}"
 LOG_FILE="$LOG_DIR/runs.log"
 PYTHON_BIN="${AOW_INDEX_UPDATE_PYTHON:-$WAREHOUSE_DIR/.venv/bin/python}"
+OP_BIN="${AOW_INDEX_UPDATE_OP:-}"
+if [ -z "$OP_BIN" ]; then
+    OP_BIN=$(command -v op 2>/dev/null)
+fi
+OP_ENV_FILE="${AOW_INDEX_UPDATE_OP_ENV_FILE:-$HOME/.config/gemini/env}"
+
+# op wrapping applies only when the python seam is unset (= production);
+# see the header comment for the rationale.
+USE_OP=0
+if [ -z "${AOW_INDEX_UPDATE_PYTHON:-}" ]; then
+    if [ -n "$OP_BIN" ] && [ -r "$OP_ENV_FILE" ]; then
+        USE_OP=1
+    fi
+fi
 
 # The log dir must exist before nohup redirects into it -- a missing dir
 # would kill the redirect itself (design section 非機能/ログ).
@@ -87,11 +111,19 @@ fi
 # nohup alone, so a cd failure short-circuits to else (POSIX: `a && b &`
 # would background the whole AND-list and always exit 0 here).
 if cd "$WAREHOUSE_DIR"; then
-    nohup "$PYTHON_BIN" scripts/build_embeddings.py \
-        --incremental --execute --trigger=hook \
-        --out out --project agent-ops-warehouse --dataset raw \
-        >>"$LOG_FILE" 2>&1 </dev/null &
-    echo "index update launched (trigger=$KIND)" >&2
+    if [ "$USE_OP" -eq 1 ]; then
+        nohup "$OP_BIN" run --env-file "$OP_ENV_FILE" -- "$PYTHON_BIN" scripts/build_embeddings.py \
+            --incremental --execute --trigger=hook \
+            --out out --project agent-ops-warehouse --dataset raw \
+            >>"$LOG_FILE" 2>&1 </dev/null &
+        echo "index update launched via op run (trigger=$KIND)" >&2
+    else
+        nohup "$PYTHON_BIN" scripts/build_embeddings.py \
+            --incremental --execute --trigger=hook \
+            --out out --project agent-ops-warehouse --dataset raw \
+            >>"$LOG_FILE" 2>&1 </dev/null &
+        echo "index update launched (trigger=$KIND)" >&2
+    fi
 else
     echo "index update skipped: could not enter $WAREHOUSE_DIR" >&2
 fi
