@@ -490,20 +490,45 @@ def _make_opref_fixture(tmp_path: Path) -> Path:
     return f
 
 
+def _make_fake_warehouse(tmp_path: Path) -> Path:
+    """Copy on_published_commit.sh into a fake warehouse layout. In the
+    production path (python seam unset) PYTHON_BIN defaults to
+    <warehouse>/.venv/bin/python and the hook skips the launch unless it
+    is executable -- CI checkouts have no .venv, so the copy lets the
+    test supply its own."""
+    fake = tmp_path / "fake-warehouse"
+    scripts_dir = fake / "scripts"
+    scripts_dir.mkdir(parents=True)
+    copied = scripts_dir / "on_published_commit.sh"
+    copied.write_text(ON_PUBLISHED_SH.read_text(encoding="utf-8"), encoding="utf-8")
+    pybin = fake / ".venv" / "bin"
+    pybin.mkdir(parents=True)
+    fake_python = pybin / "python"
+    fake_python.write_text('#!/bin/sh\nexit 0\n', encoding="utf-8")
+    fake_python.chmod(0o755)
+    return fake
+
+
 def test_post_commit_wraps_with_op_run_in_production(tmp_path):
     # Production means AOW_INDEX_UPDATE_PYTHON is unset. With the op seam
     # pointing at a stub, the launch must be wrapped as
     # `op run --env-file <file> -- <python> scripts/build_embeddings.py`.
+    fake_wh = _make_fake_warehouse(tmp_path)
+    copied_sh = fake_wh / "scripts" / "on_published_commit.sh"
     repo = _init_repo(tmp_path / "note-articles")
     op_stub, op_marker = _make_stub_op(tmp_path)
     opref = _make_opref_fixture(tmp_path)
-    assert _install(tmp_path, repo).returncode == 0
     py_stub, _ = _make_stub_python(tmp_path)
     env = _hook_env(tmp_path, py_stub)
     env.pop("AOW_INDEX_UPDATE_PYTHON", None)  # production condition
     env["AOW_INDEX_UPDATE_OP"] = str(op_stub)
     env["AOW_INDEX_UPDATE_OP_ENV_FILE"] = str(opref)
     _commit_file(repo, "published/20260707_g.md", TWO_SECTIONS, "publish g", env=env)
+    proc = subprocess.run(
+        ["sh", str(copied_sh), "post-commit"],
+        cwd=repo, capture_output=True, text=True, env=env,
+    )
+    assert proc.returncode == 0
     out = _wait_for_marker(op_marker)
     assert "run" in out.splitlines()
     assert "--env-file" in out
