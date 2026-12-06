@@ -469,6 +469,68 @@ def test_post_merge_fires_on_ff_pull(tmp_path):
     assert "--incremental" in _wait_for_marker(marker)
 
 
+def _make_stub_op(tmp_path: Path) -> tuple[Path, Path]:
+    """A fake op(1Password CLI) binary recording its argv instead of
+    running -- mirrors _make_stub_python so the production wrapping path
+    can be E2E-tested without touching real 1Password authorization."""
+    marker = tmp_path / "op_launch_argv.txt"
+    stub = tmp_path / "fake_op"
+    stub.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$@" >> "' + str(marker) + '"\n',
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    return stub, marker
+
+
+def _make_opref_fixture(tmp_path: Path) -> Path:
+    # The hook only checks the file is readable; content is irrelevant.
+    f = tmp_path / "opref-fixture"
+    f.write_text("# test fixture\n", encoding="utf-8")
+    return f
+
+
+def test_post_commit_wraps_with_op_run_in_production(tmp_path):
+    # Production means AOW_INDEX_UPDATE_PYTHON is unset. With the op seam
+    # pointing at a stub, the launch must be wrapped as
+    # `op run --env-file <file> -- <python> scripts/build_embeddings.py`.
+    repo = _init_repo(tmp_path / "note-articles")
+    op_stub, op_marker = _make_stub_op(tmp_path)
+    opref = _make_opref_fixture(tmp_path)
+    assert _install(tmp_path, repo).returncode == 0
+    py_stub, _ = _make_stub_python(tmp_path)
+    env = _hook_env(tmp_path, py_stub)
+    env.pop("AOW_INDEX_UPDATE_PYTHON", None)  # production condition
+    env["AOW_INDEX_UPDATE_OP"] = str(op_stub)
+    env["AOW_INDEX_UPDATE_OP_ENV_FILE"] = str(opref)
+    _commit_file(repo, "published/20260707_g.md", TWO_SECTIONS, "publish g", env=env)
+    out = _wait_for_marker(op_marker)
+    assert "run" in out.splitlines()
+    assert "--env-file" in out
+    assert "scripts/build_embeddings.py" in out
+    assert "--incremental" in out
+
+
+def test_post_commit_python_seam_skips_op_wrapping(tmp_path):
+    # When the python injection seam IS set (tests), op wrapping must not
+    # activate even if op binary and ref file are both present -- otherwise
+    # the injected stub would never execute and existing tests could hit
+    # real 1Password authorization.
+    repo = _init_repo(tmp_path / "note-articles")
+    stub, marker = _make_stub_python(tmp_path)
+    op_stub, op_marker = _make_stub_op(tmp_path)
+    opref = _make_opref_fixture(tmp_path)
+    assert _install(tmp_path, repo).returncode == 0
+    env = _hook_env(tmp_path, stub)
+    env["AOW_INDEX_UPDATE_OP"] = str(op_stub)
+    env["AOW_INDEX_UPDATE_OP_ENV_FILE"] = str(opref)
+    _commit_file(repo, "published/20260708_h.md", TWO_SECTIONS, "publish h", env=env)
+    out = _wait_for_marker(marker)
+    assert "--incremental" in out
+    time.sleep(0.5)
+    assert not op_marker.exists()
+
+
 def test_hook_failure_does_not_block_commit(tmp_path):
     # scenario 6: a failing post-commit hook can never fail the commit
     # (structural git guarantee) -- and install's `; true` is a second belt.
