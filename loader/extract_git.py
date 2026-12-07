@@ -25,6 +25,9 @@ ALLOWED_REPOS: tuple[str, ...] = (
     "runanchor",
     "sagi-shield",
     "agentic-hackathon-vol5",
+    "fleet-voice-ops",
+    "kaggle-airline-satisfaction",
+    "venture-studio",
 )
 
 _FIELD_SEP = "\x1f"
