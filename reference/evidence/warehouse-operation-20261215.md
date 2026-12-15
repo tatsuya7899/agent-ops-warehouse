@@ -4,13 +4,13 @@ This file records one manual weekly refresh and liveness check of the production
 
 ## Result summary
 
-- Local loader run completed at 2026-12-15T12:30:29Z with exit code 0.
-- BigQuery reload completed with 9/9 `LOAD` jobs in `DONE` state and zero failures (2026-12-15 12:44:48-12:45:34 UTC).
+- Local loader run finished writing its run-ledger rows at 2026-12-15T12:30:29-12:30:30Z with exit code 0.
+- BigQuery reload completed successfully: 9/9 `LOAD` jobs reached `DONE` with no failed loads (2026-12-15 12:44:48-12:45:34 UTC).
 - Cloud Run `GET /health` returned HTTP 200 and `{"status":"ok"}` at 2026-12-15T12:47:25Z.
 
 ## BigQuery load jobs
 
-The raw-layer tables were replaced from locally regenerated snapshot files, following the README "Weekly refresh" procedure (`--replace`, not append).
+The raw-layer tables were replaced from locally regenerated snapshot files, following steps 1-2 of the README "Weekly refresh" procedure (`--replace`, not append). Step 3, the public telemetry export, was not run; see "Limits of this evidence".
 
 | table | load job started (UTC) | job id | state | bytes processed |
 |---|---:|---|---|---:|
@@ -55,7 +55,7 @@ Cloud Logging contained the corresponding HTTP 200 entries for `GET /health` dur
 
 ## Recent BigQuery activity window
 
-`INFORMATION_SCHEMA.JOBS_BY_USER` for the 30 days ending 2026-12-15 showed warehouse activity on four distinct dates. Query counts on 2026-12-15 include this audit itself and must not be read as external consumption.
+`INFORMATION_SCHEMA.JOBS_BY_USER` for the 30 days ending 2026-12-15 showed warehouse activity on four distinct dates. This table is a point-in-time snapshot from a query that started at 2026-12-15T12:45:55Z; later jobs are outside the snapshot. Query counts on 2026-12-15 include this audit itself and must not be read as external consumption.
 
 | day (UTC) | job type | jobs | bytes processed |
 |---|---|---:|---:|
@@ -71,5 +71,6 @@ Cloud Logging contained the corresponding HTTP 200 entries for `GET /health` dur
 
 1. **Manual operation only.** This evidence does not establish unattended scheduling. No user `launchd` agent for this warehouse was found on the machine at audit time.
 2. **No third-party consumption is claimed.** The Cloud Logging HTTP entries returned for the audit window were `GET /health` only; no `POST /query` usage was observed. At least one health check was issued by this audit itself.
-3. **Two loader warnings remain unresolved.** `raw.metrics_monthly` is still empty because the loader found no monthly summary table in its source, and `raw.kpi_snapshots` loaded one row while recording an import fallback warning. These are data-quality gaps, not hidden successes.
+3. **Two loader warnings remain unresolved.** `raw.metrics_monthly` is still empty because the loader found no monthly summary table in its source, and `raw.kpi_snapshots` loaded one row while recording an import fallback warning. These are data-quality gaps, not hidden successes. The load ledger also records skipped lines/files and excluded sources; those skips mean the tables are not a complete census of every local source.
 4. **`raw.article_chunks` follows a separate append/update path.** It was not part of the nine-table full snapshot reload; the count above verifies corpus presence after the separate embedding-index flow, not a re-embed performed on 2026-12-15.
+5. **The public telemetry export was not run.** Only steps 1-2 of the weekly refresh were executed. The portfolio-side telemetry artifact still has `generated_at=2026-10-04T09:02:26Z`, so the public page does not reflect this warehouse refresh.
